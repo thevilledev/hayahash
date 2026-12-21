@@ -16,6 +16,17 @@ Known-answer vectors for the current digest live under
 
 ## [Unreleased]
 
+### Changed
+
+- C (`hayahash.h`, `python/include/hayahash.h`) and Rust (`rust/src/stream.rs`)
+  streaming `update` paths now drain buffered bytes and incoming whole blocks
+  in a single state load/store, unroll the direct bulk loop two blocks deep,
+  and take a zero-`memmove` direct path whenever incoming data can complete
+  a partial block while keeping the trailing floor. Bit-exact with prior
+  digests; measured +13% to +33% on 64–256 B chunks and +7% to +14% on
+  16 KiB–1 MiB chunks in C, and +20% to +49% across 64 B–1 MiB chunks in
+  Rust (Intel Xeon Skylake, GCC 11.4 / rustc stable).
+
 ### Fixed
 
 - Go lint CI under go1.27.2: golangci-lint v2.13.1 bundles
