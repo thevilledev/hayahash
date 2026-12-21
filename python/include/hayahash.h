@@ -1700,14 +1700,18 @@ static inline void hayahash128_init(hayahash128_state *st, uint64_t seed)
 	hayahash64_init(st, seed);
 }
 
-// Consume n bytes (a multiple of 64) through the bulk block. Under
-// the VECGCC shape the middle four lanes live in the same countable
-// array the macro expects; folding them in and out per call costs
-// nothing measurable against at least one 64-byte block of work.
+// Consume nbuf bytes from st->buf followed by n bytes from p (both
+// multiples of 64) through the bulk block in a single state load/store.
+// The direct pointer loop is unrolled two blocks deep on 64-bit native
+// targets to match the one-shot bulk loop.
 static inline void
-hayahash64_internal_blocks(hayahash64_state *st, const uint8_t *p, size_t n)
+hayahash64_internal_blocks2(hayahash64_state *st, size_t nbuf,
+                            const uint8_t *p, size_t n)
 {
 	uint64_t K = HAYAHASH64_INTERNAL_K;
+#if defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__)
+	__asm__("" : "+r" (K));
+#endif
 	uint64_t h0 = st->h[0], h1 = st->h[1];
 #if HAYAHASH64_INTERNAL_VECGCC
 	uint64_t hv[4] = { st->h[2], st->h[3], st->h[4], st->h[5] };
@@ -1716,11 +1720,31 @@ hayahash64_internal_blocks(hayahash64_state *st, const uint8_t *p, size_t n)
 #endif
 	uint64_t h6 = st->h[6], h7 = st->h[7];
 	uint64_t w = 0, wp = st->wp;
+	const uint8_t *bp = st->buf;
+	const uint8_t *bpe = bp + nbuf;
+	while (bp != bpe) {
+		HAYAHASH64_INTERNAL_BULK_BLOCK(bp);
+		bp += 64;
+	}
+#if defined(__aarch64__) || defined(__x86_64__)
+	if (n > 0) {
+		const uint8_t *pe = p + (n & ~(size_t)127);
+		while (p != pe) {
+			HAYAHASH64_INTERNAL_BULK_BLOCK(p);
+			HAYAHASH64_INTERNAL_BULK_BLOCK(p + 64);
+			p += 128;
+		}
+		if (n & 64) {
+			HAYAHASH64_INTERNAL_BULK_BLOCK(p);
+		}
+	}
+#else
 	const uint8_t *pe = p + n;
 	while (p != pe) {
 		HAYAHASH64_INTERNAL_BULK_BLOCK(p);
 		p += 64;
 	}
+#endif
 	st->h[0] = h0; st->h[1] = h1;
 #if HAYAHASH64_INTERNAL_VECGCC
 	st->h[2] = hv[0]; st->h[3] = hv[1]; st->h[4] = hv[2]; st->h[5] = hv[3];
@@ -1740,49 +1764,52 @@ hayahash64_update(hayahash64_state *st, const void *data, size_t n)
 		return;
 	st->total += n;
 
-	if (!st->bulk) {
-		// Undecided between the one-shot finish and the bulk path:
-		// totals up to bufcap-1 stay buffered so short and mid
-		// inputs take the one-shot dispatch at digest time.
-		if (st->nbuf + n < (size_t)hayahash64_internal_bufcap) {
-			memcpy(st->buf + st->nbuf, p, n);
-			st->nbuf += (uint32_t)n;
-			return;
+	size_t room = (size_t)hayahash64_internal_bufcap - st->nbuf;
+	if (n < room) {
+		memcpy(st->buf + st->nbuf, p, n);
+		st->nbuf += (uint32_t)n;
+		return;
+	}
+	// Total is now >= bufcap (448 > 320): commit to the bulk path.
+	st->bulk = 1;
+
+	// Direct zero-memmove path whenever incoming data can complete
+	// any partial 64-byte block in st->buf and still leave at least
+	// hayahash64_internal_keep bytes for the trailing buffer.
+	size_t pad = (64u - (st->nbuf & 63u)) & 63u;
+	if (n >= pad + (size_t)hayahash64_internal_keep) {
+		if (pad > 0) {
+			memcpy(st->buf + st->nbuf, p, pad);
+			st->nbuf += (uint32_t)pad;
+			p += pad;
+			n -= pad;
 		}
-		// Total is now >= 448 > 320: commit to the bulk path.
-		st->bulk = 1;
+		size_t direct =
+			(n - (size_t)hayahash64_internal_keep) & ~(size_t)63;
+		if (st->nbuf > 0 || direct > 0) {
+			hayahash64_internal_blocks2(st, st->nbuf, p, direct);
+			p += direct;
+			n -= direct;
+		}
+		memcpy(st->buf, p, n);
+		st->nbuf = (uint32_t)n;
+		return;
 	}
 
-	for (;;) {
-		// Fast path: buffer at its floor and plenty incoming.
-		// Drain the floor, then stream whole blocks straight from
-		// the caller's memory, leaving a [keep, keep+63]-byte
-		// remainder for the buffer.
-		if (st->nbuf == (uint32_t)hayahash64_internal_keep &&
-		    n > (size_t)hayahash64_internal_bufcap) {
-			size_t direct =
-				(n - hayahash64_internal_keep) & ~(size_t)63;
-			hayahash64_internal_blocks(st, st->buf,
-			                           hayahash64_internal_keep);
-			hayahash64_internal_blocks(st, p, direct);
-			p += direct; n -= direct;
-			st->nbuf = 0;
-		}
-		size_t room = (size_t)hayahash64_internal_bufcap - st->nbuf;
-		size_t take = n < room ? n : room;
-		memcpy(st->buf + st->nbuf, p, take);
-		st->nbuf += (uint32_t)take;
-		p += take; n -= take;
-		if (st->nbuf < (uint32_t)hayahash64_internal_bufcap)
-			break;
-		// Buffer full: consume whole blocks down to the keep floor.
-		size_t consume =
-			(size_t)(st->nbuf - hayahash64_internal_keep) &
-			~(size_t)63;
-		hayahash64_internal_blocks(st, st->buf, consume);
-		st->nbuf -= (uint32_t)consume;
-		memmove(st->buf, st->buf + consume, st->nbuf);
-	}
+	// Small chunk that fills st->buf to bufcap: drain down to keep
+	// in one pass and append the remainder (always < bufcap).
+	memcpy(st->buf + st->nbuf, p, room);
+	p += room;
+	n -= room;
+	const size_t consume =
+		(size_t)(hayahash64_internal_bufcap -
+		         hayahash64_internal_keep) & ~(size_t)63;
+	hayahash64_internal_blocks2(st, consume, p, 0);
+	const size_t left = (size_t)hayahash64_internal_bufcap - consume;
+	memmove(st->buf, st->buf + consume, left);
+	if (n > 0)
+		memcpy(st->buf + left, p, n);
+	st->nbuf = (uint32_t)(left + n);
 }
 
 static inline void

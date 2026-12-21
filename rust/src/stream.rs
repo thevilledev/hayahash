@@ -107,58 +107,65 @@ impl Digest {
         }
         self.total = self.total.wrapping_add(p.len() as u64);
 
-        if !self.bulk {
-            // Undecided between the one-shot finish and the bulk path:
-            // totals up to BUF_CAP-1 stay buffered.
-            if self.nbuf + p.len() < BUF_CAP {
-                self.buf[self.nbuf..self.nbuf + p.len()].copy_from_slice(p);
-                self.nbuf += p.len();
-                return;
-            }
-            // Total is now >= 448 > BULK_MIN: commit to the bulk path.
-            self.bulk = true;
+        let room = BUF_CAP - self.nbuf;
+        if p.len() < room {
+            self.buf[self.nbuf..self.nbuf + p.len()].copy_from_slice(p);
+            self.nbuf += p.len();
+            return;
         }
+        // Total is now >= BUF_CAP (448 > BULK_MIN): commit to the bulk path.
+        self.bulk = true;
 
-        loop {
-            // Buffer at its floor with plenty incoming: drain the
-            // floor, then stream whole blocks straight from the
-            // caller's slice, leaving a [KEEP, KEEP+63]-byte remainder.
-            if self.nbuf == KEEP && p.len() > BUF_CAP {
-                let direct = (p.len() - KEEP) & !63;
-                self.blocks_from_buf(KEEP);
-                self.blocks(&p[..direct]);
+        // Direct zero-memmove path whenever incoming data can complete
+        // any partial 64-byte block in self.buf and still leave at least
+        // KEEP bytes for the trailing buffer.
+        let pad = (64 - (self.nbuf & 63)) & 63;
+        if p.len() >= pad + KEEP {
+            if pad > 0 {
+                self.buf[self.nbuf..self.nbuf + pad].copy_from_slice(&p[..pad]);
+                self.nbuf += pad;
+                p = &p[pad..];
+            }
+            let direct = (p.len() - KEEP) & !63;
+            if self.nbuf > 0 || direct > 0 {
+                self.blocks2(self.nbuf, &p[..direct]);
                 p = &p[direct..];
-                self.nbuf = 0;
             }
-            let take = core::cmp::min(BUF_CAP - self.nbuf, p.len());
-            self.buf[self.nbuf..self.nbuf + take].copy_from_slice(&p[..take]);
-            self.nbuf += take;
-            p = &p[take..];
-            if self.nbuf < BUF_CAP {
-                break;
-            }
-            // Buffer full: consume whole blocks down to the keep floor.
-            let consume = (self.nbuf - KEEP) & !63;
-            self.blocks_from_buf(consume);
-            self.nbuf -= consume;
-            self.buf.copy_within(consume..consume + self.nbuf, 0);
+            self.buf[..p.len()].copy_from_slice(p);
+            self.nbuf = p.len();
+            return;
         }
+
+        // Small chunk that fills self.buf to BUF_CAP: drain down to KEEP
+        // in one pass and append the remainder (always < BUF_CAP).
+        self.buf[self.nbuf..BUF_CAP].copy_from_slice(&p[..room]);
+        p = &p[room..];
+        const CONSUME: usize = (BUF_CAP - KEEP) & !63;
+        const LEFT: usize = BUF_CAP - CONSUME;
+        self.blocks2(CONSUME, &[]);
+        self.buf.copy_within(CONSUME..BUF_CAP, 0);
+        if !p.is_empty() {
+            self.buf[LEFT..LEFT + p.len()].copy_from_slice(p);
+        }
+        self.nbuf = LEFT + p.len();
     }
 
-    /// Absorbs `n` bytes from the front of the internal buffer.
-    /// Split out so the borrow checker sees a disjoint borrow.
-    fn blocks_from_buf(&mut self, n: usize) {
+    /// Absorbs `nbuf` bytes from the front of `self.buf` followed by `p`
+    /// (both multiples of 64) in a single state load/store.
+    fn blocks2(&mut self, nbuf: usize, p: &[u8]) {
         let mut h = self.h;
         let mut wp = self.wp;
-        absorb_blocks(&mut h, &mut wp, &self.buf[..n]);
-        self.h = h;
-        self.wp = wp;
-    }
-
-    fn blocks(&mut self, p: &[u8]) {
-        let mut h = self.h;
-        let mut wp = self.wp;
-        absorb_blocks(&mut h, &mut wp, p);
+        for blk in self.buf[..nbuf].as_chunks::<64>().0 {
+            absorb_block64(&mut h, &mut wp, blk);
+        }
+        let (pairs, rem) = p.as_chunks::<128>();
+        for pair in pairs {
+            absorb_block64(&mut h, &mut wp, pair[..64].try_into().unwrap());
+            absorb_block64(&mut h, &mut wp, pair[64..128].try_into().unwrap());
+        }
+        if let Some(blk) = rem.as_chunks::<64>().0.first() {
+            absorb_block64(&mut h, &mut wp, blk);
+        }
         self.h = h;
         self.wp = wp;
     }
@@ -201,7 +208,7 @@ impl Digest {
         let mut l = self.nbuf;
 
         while l >= 64 {
-            absorb_block(&mut h, &mut wp, buf, off);
+            absorb_block64(&mut h, &mut wp, buf[off..off + 64].try_into().unwrap());
             off += 64;
             l -= 64;
         }
@@ -239,28 +246,30 @@ impl Digest {
     }
 }
 
-/// Absorbs one 64-byte block at `off` into all eight lanes.
+/// Absorbs one 64-byte block into all eight lanes.
 #[inline(always)]
-fn absorb_block(h: &mut [u64; 8], wp: &mut u64, p: &[u8], off: usize) {
-    for (lane, slot) in h.iter_mut().enumerate() {
-        let w = load64le(p, off + lane * 8);
-        *slot = (*slot ^ w.wrapping_add(wp.rotate_left(27))).wrapping_mul(K);
+fn absorb_block64(h: &mut [u64; 8], wp: &mut u64, blk: &[u8; 64]) {
+    let mut i = 0;
+    while i < 8 {
+        let off = i * 8;
+        let w = u64::from_le_bytes([
+            blk[off],
+            blk[off + 1],
+            blk[off + 2],
+            blk[off + 3],
+            blk[off + 4],
+            blk[off + 5],
+            blk[off + 6],
+            blk[off + 7],
+        ]);
+        h[i] = (h[i] ^ w.wrapping_add(wp.rotate_left(27))).wrapping_mul(K);
         *wp = w;
+        i += 1;
     }
     // Checkpoint the raw-word chain once per block so a 64-stripe
     // rotation orbit cannot hide a difference until it returns to the
     // same lane.
     h[0] = h[0].wrapping_add(*wp);
-}
-
-/// Absorbs `p`, whose length must be a multiple of 64.
-#[inline(always)]
-fn absorb_blocks(h: &mut [u64; 8], wp: &mut u64, p: &[u8]) {
-    let mut off = 0;
-    while off < p.len() {
-        absorb_block(h, wp, p, off);
-        off += 64;
-    }
 }
 
 impl core::fmt::Debug for Digest {
