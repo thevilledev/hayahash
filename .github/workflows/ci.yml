@@ -650,7 +650,7 @@ jobs:
 
   swift:
     name: Swift
-    runs-on: avrea-ubuntu-latest-2-vcpu
+    runs-on: avrea-ubuntu-24.04-2-vcpu
     env:
       HAYAHASH_CORPUS: ${{ github.workspace }}/hayahash-differential.bin
 
@@ -740,7 +740,7 @@ jobs:
   # qemu-user. Pins endian-independent LE loads and the n64 ABI entry.
   mips:
     name: MIPS64 assembly
-    runs-on: avrea-ubuntu-latest-2-vcpu
+    runs-on: avrea-ubuntu-24.04-2-vcpu
 
     steps:
       - name: Check out repository
