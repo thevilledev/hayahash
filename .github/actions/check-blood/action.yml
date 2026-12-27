@@ -1,0 +1,21 @@
+name: Check Blood port
+description: Verify the pure Blood library against the shared C corpus
+runs:
+  using: composite
+  steps:
+    - name: Fetch Blood 0.0.23 and verify the Linux x86-64 release
+      shell: bash
+      working-directory: blood
+      run: |
+        set -euo pipefail
+        : "${HAYAHASH_CORPUS:?missing corpus path}"
+        test -s "$HAYAHASH_CORPUS"
+        toolchain=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXXXX")
+        archive="$toolchain/blood.tar.gz"
+        curl -fsSL --retry 3 -o "$archive" \
+          https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-x86_64.tar.gz
+        echo "22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a  $archive" | sha256sum -c -
+        tar -xzf "$archive" -C "$toolchain"
+        "$toolchain/blood" check
+        "$toolchain/blood" lint
+        "$toolchain/blood" test --release

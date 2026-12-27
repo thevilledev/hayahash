@@ -445,6 +445,24 @@ jobs:
         run: go test ./...
         working-directory: go
 
+  blood:
+    name: Blood
+    runs-on: avrea-ubuntu-latest-2-vcpu
+    env:
+      HAYAHASH_CORPUS: ${{ github.workspace }}/hayahash-differential.bin
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Generate the differential corpus
+        uses: ./.github/actions/differential-corpus
+
+      - name: Check Blood port
+        uses: ./.github/actions/check-blood
+
   haskell:
     name: Haskell
     runs-on: avrea-ubuntu-latest-2-vcpu

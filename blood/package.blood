@@ -1,0 +1,6 @@
+Package {
+    name: "hayahash"
+    version: "0.6.0"
+    caps: []
+    test_caps: [.Fs, .Env]
+}

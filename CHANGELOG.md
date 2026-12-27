@@ -16,6 +16,11 @@ Known-answer vectors for the current digest live under
 
 ## [Unreleased]
 
+### Added
+
+- Pure Blood port with seeded 64- and 128-bit hashing, incremental updates,
+  and conformance tests against the C reference.
+
 ### Changed
 
 - C (`hayahash.h`, `python/include/hayahash.h`) and Rust (`rust/src/stream.rs`)

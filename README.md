@@ -4,7 +4,7 @@
 [![license](https://img.shields.io/github/license/thevilledev/hayahash?logo=unlicense&logoColor=white&label=license)](LICENSE)
 
 Fast, portable **64- and 128-bit hashing** for hash tables, caches, and
-checksums. One C header, with matching results across ten language ports.
+checksums. One C header, with matching results across eleven language ports.
 
 - **Portable:** ordinary 64-bit arithmetic; no SIMD, AES, or wide multiply
   required.
@@ -50,7 +50,7 @@ hayahash128_t h128 = hayahash128_digest(&st);
 [Go](docs/ports.md#go), [Zig](docs/ports.md#zig), [Java](docs/ports.md#java),
 [C#](docs/ports.md#c--net), [Python](docs/ports.md#python),
 [Swift](docs/ports.md#swift), [JS / TS](docs/ports.md#javascript--typescript),
-[Haskell](docs/ports.md#haskell), and [MIPS64](docs/ports.md#mips64-assembly).
+[Haskell](docs/ports.md#haskell), [Blood](docs/ports.md#blood), and [MIPS64](docs/ports.md#mips64-assembly).
 C also supports [pkg-config and CMake](docs/ports.md#c--c).
 
 ## Tools
