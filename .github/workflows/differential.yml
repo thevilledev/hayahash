@@ -146,6 +146,11 @@ jobs:
         continue-on-error: true
         run: go test -C go -run '^TestDifferentialConformance$' -v
 
+      - name: Check Blood port
+        id: blood
+        continue-on-error: true
+        uses: ./.github/actions/check-blood
+
       - name: Check Haskell port
         id: haskell
         continue-on-error: true
@@ -199,6 +204,7 @@ jobs:
       - name: Report port results
         if: always()
         env:
+          BLOOD_RESULT: ${{ steps.blood.outcome }}
           CSHARP_RESULT: ${{ steps.csharp.outcome }}
           GO_RESULT: ${{ steps.go.outcome }}
           HASKELL_RESULT: ${{ steps.haskell.outcome }}
@@ -209,11 +215,11 @@ jobs:
           SWIFT_RESULT: ${{ steps.swift.outcome }}
           ZIG_RESULT: ${{ steps.zig.outcome }}
         run: |
-          printf 'Rust=%s Go=%s Haskell=%s Zig=%s Java=%s C#=%s Python=%s Swift=%s JavaScript=%s\n' \
-            "$RUST_RESULT" "$GO_RESULT" "$HASKELL_RESULT" "$ZIG_RESULT" \
+          printf 'Rust=%s Go=%s Blood=%s Haskell=%s Zig=%s Java=%s C#=%s Python=%s Swift=%s JavaScript=%s\n' \
+            "$RUST_RESULT" "$GO_RESULT" "$BLOOD_RESULT" "$HASKELL_RESULT" "$ZIG_RESULT" \
             "$JAVA_RESULT" "$CSHARP_RESULT" "$PYTHON_RESULT" "$SWIFT_RESULT" "$JS_RESULT"
           if [[ "$RUST_RESULT" != success || "$GO_RESULT" != success || \
-                "$HASKELL_RESULT" != success || \
+                "$BLOOD_RESULT" != success || "$HASKELL_RESULT" != success || \
                 "$ZIG_RESULT" != success || "$JAVA_RESULT" != success || \
                 "$CSHARP_RESULT" != success || "$PYTHON_RESULT" != success || \
                 "$SWIFT_RESULT" != success || "$JS_RESULT" != success ]]; then

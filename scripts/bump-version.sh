@@ -77,6 +77,9 @@ edit python/src/hayahash/__init__.py \
 edit swift/Package.swift \
 	-e "s/^\/\/ hayahash-version: .*/\/\/ hayahash-version: ${version}/"
 
+edit blood/package.blood \
+	-e "s/^    version: \".*\"/    version: \"${version}\"/"
+
 # Cabal package version.
 edit haskell/hayahash.cabal \
 	-e "s/^version:[[:space:]]*.*/version:            ${version}/"
@@ -89,4 +92,5 @@ printf 'java:   %s\n' "$(sed -n 's:.*<version>\(.*\)</version>.*:\1:p' java/pom.
 printf 'csharp: %s\n' "$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' csharp/src/Hayahash/Hayahash.csproj | head -n1)"
 printf 'python: %s\n' "$(sed -n 's/^version = "\(.*\)"$/\1/p' python/pyproject.toml)"
 printf 'swift:  %s\n' "$(sed -n 's/^\/\/ hayahash-version: \(.*\)$/\1/p' swift/Package.swift)"
+printf 'blood:  %s\n' "$(sed -n 's/^    version: "\(.*\)"$/\1/p' blood/package.blood)"
 printf 'haskell:%s\n' "$(sed -n 's/^version:[[:space:]]*\(.*\)$/ \1/p' haskell/hayahash.cabal)"

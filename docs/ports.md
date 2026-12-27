@@ -9,7 +9,7 @@ and read the [stability policy](stability.md) before storing hashes.
 
 [C / C++](#c--c) · [Rust](#rust) · [Go](#go) · [Zig](#zig) ·
 [Java](#java) · [C#](#c--net) · [Python](#python) · [Swift](#swift) ·
-[JS / TS](#javascript--typescript) · [Haskell](#haskell) ·
+[JS / TS](#javascript--typescript) · [Haskell](#haskell) · [Blood](#blood) ·
 [MIPS64](#mips64-assembly) · [Streaming](#streaming)
 
 ## Usage per language
@@ -152,6 +152,29 @@ h128 = hayahash128 buf seed
 Use it as a local package, from the Haskell release archive, or pin the
 repository and `subdir: haskell` in a `source-repository-package` stanza.
 
+### Blood
+
+The [pure Blood package](../blood/) targets [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23).
+From a Blood project, replace `<revision>` with a commit containing the port.
+
+```sh
+blood pkg add github:thevilledev/hayahash --rev <revision> --path blood --name hayahash
+```
+
+```blood
+let data = std.bytes.Bytes.with_capacity(11)
+data.push_str("hello world")
+let digest = hayahash.hash128(data, 0)
+assert digest.lo == hayahash.hash64(data, 0)
+
+let h = hayahash.Hasher.new(0)
+h.update(data)
+assert h.digest128() == digest
+```
+
+Digest reads are repeatable and allow further updates. The hasher buffers
+up to 320 bytes. Run `blood test` from the repository's `blood/` directory.
+
 ### MIPS64 assembly
 
 Copy [`mips/hayahash.S`](../mips/hayahash.S) and its header into your build.
@@ -181,6 +204,7 @@ available for more updates.
 | Python | `hayahash.Hasher` | `update` | `digest64` / `digest128` |
 | Swift | `Hayahash.Hasher` | `update` | `digest64` / `digest128` |
 | JS/TS | `Hasher` | `update` | `digest64` / `digest128` |
+| Blood | `Hasher.new(seed)` | `update` | `digest64` / `digest128` |
 | Haskell | `Hasher` | `update` | `digest64` / `digest128` |
 
 ```c
@@ -200,7 +224,7 @@ an explicit `copy()` method. The MIPS64 assembly port has one-shot APIs only.
 | Path | Purpose |
 |---|---|
 | `hayahash.h` | Authoritative C reference |
-| `rust/`, `go/`, `zig/`, `java/`, `csharp/`, `python/`, `swift/`, `js/`, `haskell/`, `mips/` | Language ports and their tests |
+| `rust/`, `go/`, `zig/`, `java/`, `csharp/`, `python/`, `swift/`, `js/`, `haskell/`, `blood/`, `mips/` | Language ports and their tests |
 | `cli/` | `hayasum` file and stdin utility |
 | `Makefile`, `CMakeLists.txt`, `hayahash.pc.in`, `VERSION` | C packaging and version |
 | `test_vectors/` | Versioned known-answer digests |

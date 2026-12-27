@@ -2,7 +2,7 @@
 
 `generate.c` creates randomized inputs, random 64-bit hash seeds, and the
 expected 64- and 128-bit digests produced by the C reference in
-`hayahash.h`. The Rust, Go, Zig, Java, C#, Python, Swift, and JavaScript
+`hayahash.h`. The Rust, Go, Zig, Java, C#, Python, Swift, Haskell, Blood, and JavaScript
 test suites read that same
 binary corpus when `HAYAHASH_CORPUS` points to it. JavaScript checks both
 its WebAssembly and pure-JS engines.
@@ -42,6 +42,7 @@ HAYAHASH_CORPUS=/tmp/hayahash-corpus.bin \
   pytest -q python/tests/test_differential.py
 HAYAHASH_CORPUS=/tmp/hayahash-corpus.bin \
   (cd swift && swift test --filter DifferentialTests)
+(cd blood && HAYAHASH_CORPUS=/tmp/hayahash-corpus.bin blood test --release)
 npm --prefix js run build
 HAYAHASH_CORPUS=/tmp/hayahash-corpus.bin \
   node --test js/test/differential.test.mjs

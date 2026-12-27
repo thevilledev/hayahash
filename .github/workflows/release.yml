@@ -59,6 +59,7 @@ jobs:
             "$(sed -n 's/^\/\/ hayahash-version: \(.*\)$/\1/p' swift/Package.swift)"
           check haskell/hayahash.cabal \
             "$(sed -n 's/^version:[[:space:]]*\(.*\)$/\1/p' haskell/hayahash.cabal)"
+          check blood/package.blood "$(sed -n 's/^    version: "\(.*\)"$/\1/p' blood/package.blood)"
           exit "$fail"
 
   npm:

@@ -1,0 +1,189 @@
+namespace hayahash
+
+priv const K: u64 = 0x9E3779B97F4A7C15
+priv const M1: u64 = 0x3C79AC492BA7B653
+priv const BULK_MIN: u64 = 320
+
+/// The low word is exactly hash64 for the same input and seed.
+@derive(Copy, Eq, Show)
+pub struct Digest128 {
+    lo: u64,
+    hi: u64,
+}
+
+priv fn mix_high(x: u64) -> u64 {
+    let a = (x ^ (x >> 30)).wrapping_mul(0xFF51AFD7ED558CCD)
+    let b = (a ^ (a >> 31)).wrapping_mul(0xC4CEB9FE1A85EC53)
+    b ^ (b >> 33)
+}
+
+priv fn inject(w: u64) -> u64 {
+    w ^ w.rotate_left(21) ^ w.rotate_left(41)
+}
+
+priv fn short_words(data: [u8]) -> (u64, u64) {
+    let n = data.len()
+    if n >= 8 {
+        (std.bytes.load_u64_le(data, 0), std.bytes.load_u64_le(data, n - 8))
+    } else if n >= 4 {
+        (std.bytes.load_u32_le(data, 0).to_u64(), std.bytes.load_u32_le(data, n - 4).to_u64())
+    } else if n > 0 {
+        (data[0].to_u64(), (data[n >> 1].to_u64() << 8) | (data[n - 1].to_u64() << 16))
+    } else {
+        (0, 0)
+    }
+}
+
+priv fn short_hash(data: [u8], s: u64, length_mix: u64) -> Digest128 {
+    let (a, b) = short_words(data)
+    let x = (inject(a) ^ s ^ K).wrapping_mul(K)
+    let y = (b ^ b.rotate_left(11) ^ b.rotate_left(50) ^ s.rotate_left(23) ^ (K >> 19)).wrapping_mul(M1)
+    let u = x.rotate_left(27) ^ y ^ length_mix
+    let v = (u ^ (u >> 27)).wrapping_mul(M1)
+    let w = (v ^ (v >> 33)).wrapping_mul(0x1C69B3F74AC4AE35)
+    Digest128 { lo: w ^ (w >> 27), hi: mix_high(x.wrapping_add(u.rotate_left(32))) }
+}
+
+priv struct Lanes {
+    h0: u64,
+    h1: u64,
+    h2: u64,
+    h3: u64,
+    h4: u64,
+    h5: u64,
+    h6: u64,
+    h7: u64,
+    previous: u64,
+}
+
+priv fn initial(s: u64) -> Lanes {
+    Lanes {
+        h0: s ^ K,
+        h1: s.rotate_left(17).wrapping_add(K << 21),
+        h2: s.rotate_left(34) ^ (K >> 13),
+        h3: s.rotate_left(51).wrapping_add(K << 42),
+        h4: s.wrapping_add(K >> 27),
+        h5: s.rotate_left(13) ^ (K << 9),
+        h6: s.rotate_left(26).wrapping_add(K >> 40),
+        h7: s.rotate_left(39) ^ (K << 30),
+        previous: 0,
+    }
+}
+
+priv fn stripe(lane: u64, mut previous: u64, data: [u8], at: u64) -> u64 {
+    let word = std.bytes.load_u64_le(data, at)
+    let mixed = word.wrapping_add(previous.rotate_left(27))
+    previous = word
+    (lane ^ mixed).wrapping_mul(K)
+}
+
+priv fn mid(mut h: Lanes, data: [u8], at: u64) {
+    h.h0 = stripe(h.h0, mut h.previous, data, at)
+    h.h1 = stripe(h.h1, mut h.previous, data, at + 8)
+    h.h2 = stripe(h.h2, mut h.previous, data, at + 16)
+    h.h3 = stripe(h.h3, mut h.previous, data, at + 24)
+}
+
+priv fn bulk(mut h: Lanes, data: [u8], at: u64) {
+    mid(mut h, data, at)
+    h.h4 = stripe(h.h4, mut h.previous, data, at + 32)
+    h.h5 = stripe(h.h5, mut h.previous, data, at + 40)
+    h.h6 = stripe(h.h6, mut h.previous, data, at + 48)
+    h.h7 = stripe(h.h7, mut h.previous, data, at + 56)
+    h.h0 = h.h0.wrapping_add(h.previous)
+}
+
+priv fn tail(lane: u64, data: [u8], at: u64) -> u64 {
+    lane.wrapping_add(inject(std.bytes.load_u64_le(data, at))).wrapping_mul(K)
+}
+
+priv fn finish(state: Lanes, data: [u8], total: u64, s: u64) -> Digest128 {
+    let length_mix = total.wrapping_mul(K)
+    if total <= 16 { return short_hash(data, s, length_mix) }
+
+    let h = state.clone()
+    let n = data.len()
+    let blocks = if total >= BULK_MIN { n / 64 } else { 0 }
+    if total >= BULK_MIN {
+        for i in 0..blocks {
+            bulk(mut h, data, i * 64)
+        }
+        h.h0 = (h.h0 ^ h.h4.rotate_left(11)).wrapping_mul(K)
+        h.h1 = (h.h1 ^ h.h5.rotate_left(19)).wrapping_mul(K)
+        h.h2 = (h.h2 ^ h.h6.rotate_left(31)).wrapping_mul(K)
+        h.h3 = (h.h3 ^ h.h7.rotate_left(47)).wrapping_mul(K)
+    }
+    let start = blocks * 64
+    let halves = (n - start) / 32
+    for i in 0..halves {
+        mid(mut h, data, start + i * 32)
+    }
+    h.h0 = h.h0.wrapping_add(h.previous.rotate_left(27))
+
+    let at = start + halves * 32
+    if n - at > 16 {
+        h.h0 = tail(h.h0, data, at)
+        h.h1 = tail(h.h1, data, at + 8)
+    }
+    if n > at {
+        h.h2 = tail(h.h2, data, n - 16)
+        h.h3 = tail(h.h3, data, n - 8)
+    }
+    let t0 = (h.h0 ^ h.h1.rotate_left(13) ^ length_mix).wrapping_mul(K)
+    let t1 = (h.h2 ^ h.h3.rotate_left(33)).wrapping_mul(K)
+    let x = s ^ t0 ^ t1.rotate_left(29)
+    let y = (x ^ (x >> 37)).wrapping_mul(K)
+    Digest128 {
+        lo: y ^ (y >> 32),
+        hi: mix_high(s.rotate_left(32) ^ t1.wrapping_add(t0.rotate_left(47))),
+    }
+}
+
+pub fn hash128(data: [u8], seed: u64) -> Digest128 {
+    let s = seed ^ K
+    finish(initial(s), data, data.len(), s)
+}
+
+pub fn hash64(data: [u8], seed: u64) -> u64 {
+    hash128(data, seed).lo
+}
+
+pub struct Hasher {
+    priv state: Lanes,
+    priv pending: std.bytes.Bytes,
+    priv total: u64,
+    priv s: u64,
+}
+
+pub fn Hasher.new(seed: u64) -> Hasher {
+    let s = seed ^ K
+    Hasher { state: initial(s), pending: std.bytes.Bytes.with_capacity(BULK_MIN), total: 0, s: s }
+}
+
+/// Wait for the bulk threshold, then retain one block for overlapping tail reads.
+pub fn Hasher.update(mut h: Hasher, data: [u8]) {
+    h.total = h.total + data.len()
+    loop (at: u64 = 0) {
+        let room = BULK_MIN - h.pending.len()
+        if data.len() - at < room {
+            h.pending.push_bytes(data[at..data.len()])
+            break
+        }
+        h.pending.push_bytes(data[at..at + room])
+        for i in 0..4 {
+            bulk(mut h.state, h.pending, i * 64)
+        }
+        h.pending.copy_within(0, 256, 64)
+        h.pending.truncate(64)
+        continue(at + room)
+    }
+}
+
+/// Snapshot the current digest. Further updates are allowed.
+pub fn Hasher.digest128(h: Hasher) -> Digest128 {
+    finish(h.state, h.pending, h.total, h.s)
+}
+
+pub fn Hasher.digest64(h: Hasher) -> u64 {
+    h.digest128().lo
+}
